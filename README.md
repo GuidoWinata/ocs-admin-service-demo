@@ -1,0 +1,101 @@
+# OCS Central — pengelola rilis desktop
+
+Aplikasi Laravel ini menerima **installer Tauri NSIS Windows x64 (.exe)** dan **signature (.exe.sig)** dari build lokal. Berkas masuk sebagai **draft**, diverifikasi, kemudian admin memublikasikannya. Tauri membaca API Central; React menampilkan pemberitahuan, sedangkan download, verifikasi, backup, penghentian backend, dan instalasi dijalankan native.
+
+## Jalankan di komputer pengembangan ini
+
+Dari PowerShell:
+
+~~~powershell
+cd D:\ocs-admin
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1
+~~~
+
+Buka http://127.0.0.1:8091/releases untuk langsung mengunggah installer tanpa membuat akun.
+
+Launcher lokal:
+
+- Hanya mendengarkan pada 127.0.0.1.
+- Memakai database khusus katalog rilis: database/ocs-local.sqlite.
+- Mengaktifkan ekstensi PHP sodium, pdo_sqlite, dan sqlite3 untuk proses ini jika belum aktif.
+- Menyediakan batas upload PHP 1 GiB dan menjalankan migrasi lokal.
+- Mengambil **public key** demo dari %LOCALAPPDATA%\OCS-Development\tauri-demo-keys\update.key.pub. Gunakan -PublicKeyPath untuk memilih public key lain.
+- Tidak mengganti kredensial atau isi database MySQL pada .env.
+- Tidak berjalan sebagai service Windows. Jalankan kembali perintah tersebut setelah server atau komputer dihentikan.
+
+Upload installer offline berukuran ratusan MB dapat berlangsung lama pada server pengembangan PHP Windows. UI dan launcher lokal menyediakan batas waktu satu jam; tunggu progress sampai verifikasi draft selesai. Untuk deployment, gunakan web server produksi dan sesuaikan batas serta timeout reverse proxy.
+
+Mode lokal mengizinkan upload dan publikasi tanpa login hanya jika APP_ENV=local, IP dan host loopback, dan OCS_LOCAL_GUEST_ACCESS=true (default). /login dan /setup mengarah langsung ke halaman rilis dalam mode ini. Atur OCS_LOCAL_GUEST_ACCESS=false untuk mengaktifkan kembali autentikasi lokal. Untuk staging/production, upload dan publikasi tetap dilindungi login admin; buat akun melalui command interaktif **php artisan ocs:admin email@domain**.
+
+## Alur harian developer
+
+1. Build aplikasi dari D:\ocs-updater menggunakan satu nomor versi stabil baru, misalnya 1.0.4. Build menghasilkan installer dan signature dengan signing key yang sesuai public key aplikasi.
+2. Buka Central (login hanya diperlukan di luar mode lokal tanpa akun), lalu isi versi, installer .exe, signature .sig, serta catatan pembaruan.
+3. Klik **Upload sebagai draft**. Server memverifikasi format executable Windows, Minisign, versi yang ditandatangani, dan checksum.
+4. Periksa draft. Link **Download .exe** dan **Signature .sig** tersedia untuk admin.
+5. Klik **Publikasikan**. URL download publik ditampilkan, dan API mulai menawarkan versi ini kepada client yang lebih lama.
+6. Tauri mengecek versi di latar belakang; React menampilkan popup. Pengguna memilih **Unduh dan pasang** atau **Ingatkan besok**.
+
+Versi dan artefak yang sudah diunggah tidak bisa ditimpa. Jika build berubah, gunakan nomor versi baru. **Tarik rilis** menonaktifkan metadata dan download publik versi tersebut; tindakan ini tidak melakukan downgrade aplikasi yang sudah terpasang.
+
+Pada desktop, pemeriksaan dilakukan setelah backend siap, setiap satu jam, dan saat event koneksi kembali dengan cooldown lima menit. Penundaan popup berlaku 24 jam per versi. Tombol cek manual tetap tersedia.
+
+## API updater
+
+Endpoint yang dimasukkan pada build Tauri:
+
+~~~text
+https://DOMAIN-CENTRAL/api/v1/desktop/windows/x86_64/{{current_version}}
+~~~
+
+Untuk demo lokal:
+
+~~~text
+http://127.0.0.1:8091/api/v1/desktop/windows/x86_64/{{current_version}}
+~~~
+
+- Tidak ada versi publik yang lebih baru: **204 No Content**.
+- Ada versi baru: **200 JSON** dengan version, notes, pub_date, url, signature.
+- signature adalah **isi file .sig**, bukan URL signature.
+- Download: /api/v1/desktop/windows/x86_64/artifacts/{version}.
+- Signature: /api/v1/desktop/windows/x86_64/artifacts/{version}/signature.
+- File yang tidak lengkap menghasilkan 503; draft dan rilis ditarik tidak tersedia pada download publik.
+- Versi dipilih secara numerik, sehingga 1.0.10 lebih baru dari 1.0.9.
+
+Upload/publikasi dilindungi login admin, otorisasi, dan CSRF. Metadata dan download rilis publik dapat diakses tanpa login agar updater tidak memerlukan token admin. Berkas berada pada disk privat storage/app/desktop-releases dan dilayani melalui controller; tidak diperlukan storage:link. OCS_RELEASE_STORAGE_PATH dapat dipakai untuk volume penyimpanan lokal lain.
+
+## Konfigurasi server deployment
+
+Gunakan konfigurasi database server yang valid pada .env, lalu:
+
+~~~text
+APP_ENV=production
+APP_DEBUG=false
+APP_URL=https://DOMAIN-CENTRAL
+OCS_TAURI_PUBLIC_KEY=<isi public key Tauri yang sesuai>
+~~~
+
+Aktifkan ekstensi PHP sodium dan driver database yang dipilih. Jalankan migrasi dan buat akun admin melalui terminal server:
+
+~~~powershell
+php artisan migrate --force
+php artisan ocs:admin email@domain
+~~~
+
+Pastikan storage dan bootstrap/cache dapat ditulis. Sesuaikan upload_max_filesize=1024M, post_max_size=1026M, batas request reverse proxy/web server, disk, serta timeout upload. Verifikasi installer menggunakan streaming sehingga file besar tidak perlu seluruhnya masuk memori PHP.
+
+Gunakan HTTPS dengan URL download langsung, tanpa halaman login atau redirect. Native updater yang ada menolak redirect. Public key boleh disimpan di Central; **private signing key tetap di komputer developer dan tidak diunggah ke server atau Git**.
+
+Installer demo 1.0.3 menunjuk ke localhost dan menggunakan signing key demo yang sama dengan installer demo sebelumnya. Ini hanya untuk uji pada komputer ini. Sebelum mendistribusikan ke sekolah, build dengan domain Central HTTPS yang sebenarnya. Setelan endpoint tertanam di build, bukan diubah dengan menyalin file .exe ke server.
+
+## Pemeriksaan
+
+Pada instalasi PHP lokal yang belum mengaktifkan ekstensi:
+
+~~~powershell
+php -d extension=sodium -d extension=pdo_sqlite -d extension=sqlite3 vendor/bin/pest tests/Feature/DesktopReleaseTest.php tests/Feature/ExampleTest.php tests/Unit/TauriSignatureTest.php --compact
+~~~
+
+Tests memakai database in-memory dan storage palsu. Verifier diuji terhadap format Minisign Tauri **ED** (BLAKE2b512 + Ed25519), termasuk global signature, key ID, versi, perubahan payload, dan signature salah. Format legacy Ed ditolak; gunakan build/sign Tauri CLI saat ini.
+
+Source code dapat dimasukkan ke Git. File .env, database lokal, installer pada storage, dan dependency vendor/node_modules tidak disertakan.
