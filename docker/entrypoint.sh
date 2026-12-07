@@ -24,6 +24,10 @@ esac
 export OCS_LOCAL_GUEST_ACCESS=false
 export APP_DEBUG=false
 
+if [ "${OCS_DEMO_MODE:-false}" = "true" ]; then
+    echo "WARNING: OCS demo mode enabled. Anyone with access to this site can upload, publish and withdraw releases. Do not use a real school release catalog." >&2
+fi
+
 case "$DB_CONNECTION" in
     mysql|mariadb) ;;
     *)

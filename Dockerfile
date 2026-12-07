@@ -53,6 +53,7 @@ ENV APP_ENV=production \
     SESSION_SECURE_COOKIE=true \
     CACHE_STORE=database \
     QUEUE_CONNECTION=sync \
+    OCS_DEMO_MODE=false \
     OCS_LOCAL_GUEST_ACCESS=false \
     OCS_RELEASE_STORAGE_PATH=/var/www/html/storage/app/desktop-releases
 

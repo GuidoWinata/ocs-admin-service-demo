@@ -18,6 +18,7 @@ beforeEach(function (): void {
     config([
         'app.url' => 'https://central.example.test',
         'ocs.local_guest_access' => false,
+        'ocs.demo_mode' => false,
         'ocs.release_disk' => 'ocs_releases',
         'ocs.tauri_public_key' => base64_encode(
             "untrusted comment: ephemeral feature test key\n".
@@ -505,4 +506,50 @@ test('generates HTTPS release manager links behind a configured reverse proxy', 
         ->assertSee('https://central.example.test/release-admin.css', false)
         ->assertSee('https://central.example.test/login', false)
         ->assertDontSee('untrusted.example.test');
+});
+
+test('allows the deployed demo dashboard and release management without an account', function (): void {
+    $this->app->instance('env', 'production');
+    config(['ocs.demo_mode' => true, 'app.url' => 'https://central.example.test']);
+    $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.8']);
+    $base = 'https://central.example.test';
+    $this->get($base.'/')->assertRedirect('/releases');
+    $this->get($base.'/releases')->assertOk()
+        ->assertSee('Upload build baru')
+        ->assertDontSee('Keluar');
+    $this->get($base.'/login')->assertRedirect(route('releases.index'));
+    $this->get($base.'/setup')->assertRedirect(route('releases.index'));
+    $this->withSession(['_token' => 'demo-csrf-token'])
+        ->post($base.'/setup', ['_token' => 'demo-csrf-token'])->assertNotFound();
+    $this->post($base.'/releases', centralUploadForTest($this))->assertStatus(419);
+
+    $invalid = centralUploadForTest($this);
+    $invalid['signature'] = UploadedFile::fake()->createWithContent('setup.exe.sig', 'invalid signature');
+    $this->post($base.'/releases', [...$invalid, '_token' => 'demo-csrf-token'])
+        ->assertSessionHasErrors('signature');
+    expect(DesktopRelease::count())->toBe(0);
+
+    $this->post($base.'/releases', [...centralUploadForTest($this), '_token' => 'demo-csrf-token'])
+        ->assertRedirect(route('releases.index'))->assertSessionHasNoErrors();
+    $release = DesktopRelease::sole();
+    expect($release->status)->toBe('draft')->and($release->uploaded_by)->toBeNull();
+    $this->get(route('releases.download', $release))->assertDownload();
+    $this->get($base.'/api/v1/desktop/windows/x86_64/1.0.2')->assertNoContent();
+    $this->post(route('releases.publish', $release), ['_token' => 'demo-csrf-token'])
+        ->assertRedirect(route('releases.index'))->assertSessionHasNoErrors();
+    expect($release->fresh()->status)->toBe('published')->and($release->fresh()->published_by)->toBeNull();
+    $this->get($base.'/api/v1/desktop/windows/x86_64/1.0.2')->assertOk()->assertJsonPath('version', '1.0.3');
+    $this->post(route('releases.withdraw', $release), ['_token' => 'demo-csrf-token'])
+        ->assertRedirect(route('releases.index'))->assertSessionHasNoErrors();
+    expect($release->fresh()->status)->toBe('withdrawn')->and(User::count())->toBe(0);
+    $this->assertGuest();
+});
+
+test('requires authentication again when deployed demo mode is disabled', function (): void {
+    $this->app->instance('env', 'production');
+    config(['ocs.demo_mode' => true]);
+    $this->get('https://central.example.test/releases')->assertOk();
+    config(['ocs.demo_mode' => false]);
+    $this->get('https://central.example.test/releases')->assertRedirect(route('login'));
+    $this->get('https://central.example.test/login')->assertOk();
 });

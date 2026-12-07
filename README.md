@@ -25,12 +25,12 @@ Launcher lokal:
 
 Upload installer offline berukuran ratusan MB dapat berlangsung lama pada server pengembangan PHP Windows. UI dan launcher lokal menyediakan batas waktu satu jam; tunggu progress sampai verifikasi draft selesai. Untuk deployment, gunakan web server produksi dan sesuaikan batas serta timeout reverse proxy.
 
-Mode lokal mengizinkan upload dan publikasi tanpa login hanya jika APP_ENV=local, IP dan host loopback, dan OCS_LOCAL_GUEST_ACCESS=true (default). /login dan /setup mengarah langsung ke halaman rilis dalam mode ini. Atur OCS_LOCAL_GUEST_ACCESS=false untuk mengaktifkan kembali autentikasi lokal. Untuk staging/production, upload dan publikasi tetap dilindungi login admin; buat akun melalui command interaktif **php artisan ocs:admin email@domain**.
+Mode lokal mengizinkan upload dan publikasi tanpa login hanya jika APP_ENV=local, IP dan host loopback, dan OCS_LOCAL_GUEST_ACCESS=true (default). /login dan /setup mengarah langsung ke halaman rilis dalam mode ini. Atur OCS_LOCAL_GUEST_ACCESS=false untuk mengaktifkan kembali autentikasi lokal. Untuk deployment demo di Dokploy, atur `OCS_DEMO_MODE=true` pada Environment dan redeploy. Dashboard langsung terbuka tanpa akun dari jaringan mana pun, `/login` dan `/setup` mengarah ke dashboard, dan upload/publikasi/penarikan rilis tidak membutuhkan login. Gunakan katalog dan signing key demo yang terpisah dari sekolah sungguhan; siapa pun yang dapat membuka situs dapat mengelola rilis. Untuk deployment resmi, gunakan `OCS_DEMO_MODE=false` (default) dan buat akun melalui command interaktif **php artisan ocs:admin email@domain**.
 
 ## Alur harian developer
 
 1. Build aplikasi dari D:\ocs-updater menggunakan satu nomor versi stabil baru, misalnya 1.0.4. Build menghasilkan installer dan signature dengan signing key yang sesuai public key aplikasi.
-2. Buka Central (login hanya diperlukan di luar mode lokal tanpa akun), lalu isi versi, installer .exe, signature .sig, serta catatan pembaruan.
+2. Buka Central (login hanya diperlukan jika mode demo dan akses lokal tanpa akun tidak aktif), lalu isi versi, installer .exe, signature .sig, serta catatan pembaruan.
 3. Klik **Upload sebagai draft**. Server memverifikasi format executable Windows, Minisign, versi yang ditandatangani, dan checksum.
 4. Periksa draft. Link **Download .exe** dan **Signature .sig** tersedia untuk admin.
 5. Klik **Publikasikan**. URL download publik ditampilkan, dan API mulai menawarkan versi ini kepada client yang lebih lama.
@@ -62,7 +62,7 @@ http://127.0.0.1:8091/api/v1/desktop/windows/x86_64/{{current_version}}
 - File yang tidak lengkap menghasilkan 503; draft dan rilis ditarik tidak tersedia pada download publik.
 - Versi dipilih secara numerik, sehingga 1.0.10 lebih baru dari 1.0.9.
 
-Upload/publikasi dilindungi login admin, otorisasi, dan CSRF. Metadata dan download rilis publik dapat diakses tanpa login agar updater tidak memerlukan token admin. Berkas berada pada disk privat storage/app/desktop-releases dan dilayani melalui controller; tidak diperlukan storage:link. OCS_RELEASE_STORAGE_PATH dapat dipakai untuk volume penyimpanan lokal lain.
+Di luar mode demo atau akses lokal tanpa akun, upload/publikasi dilindungi login admin dan otorisasi. CSRF serta validasi signature tetap berlaku di semua mode. Metadata dan download rilis publik dapat diakses tanpa login agar updater tidak memerlukan token admin. Berkas berada pada disk privat storage/app/desktop-releases dan dilayani melalui controller; tidak diperlukan storage:link. OCS_RELEASE_STORAGE_PATH dapat dipakai untuk volume penyimpanan lokal lain.
 
 ## Skema database MySQL
 
@@ -85,10 +85,11 @@ Gunakan konfigurasi database server yang valid pada .env, lalu:
 APP_ENV=production
 APP_DEBUG=false
 APP_URL=https://DOMAIN-CENTRAL
+OCS_DEMO_MODE=false
 OCS_TAURI_PUBLIC_KEY=<isi public key Tauri yang sesuai>
 ~~~
 
-Aktifkan ekstensi PHP sodium dan pdo_mysql. Siapkan database MySQL, terapkan SQL scripts di bawah, lalu buat akun admin melalui terminal server:
+Aktifkan ekstensi PHP sodium dan pdo_mysql. Siapkan database MySQL, terapkan SQL scripts di bawah, lalu periksa skema dan buat akun admin melalui terminal server (akun hanya diperlukan jika mode demo tidak aktif):
 
 ~~~powershell
 php artisan ocs:db:check

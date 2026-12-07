@@ -10,6 +10,10 @@ class AuthenticateReleaseManager extends Authenticate
 {
     public static function allowsGuest(Request $request): bool
     {
+        if (config('ocs.demo_mode') === true) {
+            return true;
+        }
+
         return app()->environment('local')
             && config('ocs.local_guest_access') === true
             && in_array($request->ip(), ['127.0.0.1', '::1'], true)
