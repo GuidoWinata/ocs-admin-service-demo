@@ -16,9 +16,9 @@ Buka http://127.0.0.1:8091/releases untuk langsung mengunggah installer tanpa me
 Launcher lokal:
 
 - Hanya mendengarkan pada 127.0.0.1.
-- Memakai database khusus katalog rilis: database/ocs-local.sqlite.
-- Mengaktifkan ekstensi PHP sodium, pdo_sqlite, dan sqlite3 untuk proses ini jika belum aktif.
-- Menyediakan batas upload PHP 1 GiB dan menjalankan migrasi lokal.
+- Memakai database MySQL Central yang dikonfigurasi pada .env. Terapkan SQL scripts sebelum menjalankan server.
+- Mengaktifkan ekstensi PHP sodium dan pdo_mysql untuk proses ini jika belum aktif.
+- Menyediakan batas upload PHP 1 GiB dan memeriksa skema MySQL tanpa perubahan otomatis.
 - Mengambil **public key** demo dari %LOCALAPPDATA%\OCS-Development\tauri-demo-keys\update.key.pub. Gunakan -PublicKeyPath untuk memilih public key lain.
 - Tidak mengganti kredensial atau isi database MySQL pada .env.
 - Tidak berjalan sebagai service Windows. Jalankan kembali perintah tersebut setelah server atau komputer dihentikan.
@@ -64,6 +64,19 @@ http://127.0.0.1:8091/api/v1/desktop/windows/x86_64/{{current_version}}
 
 Upload/publikasi dilindungi login admin, otorisasi, dan CSRF. Metadata dan download rilis publik dapat diakses tanpa login agar updater tidak memerlukan token admin. Berkas berada pada disk privat storage/app/desktop-releases dan dilayani melalui controller; tidak diperlukan storage:link. OCS_RELEASE_STORAGE_PATH dapat dipakai untuk volume penyimpanan lokal lain.
 
+## Skema database MySQL
+
+Sumber skema Central adalah `database/sql-scripts/`, bukan Laravel Migration. Pilih database Central yang benar (contoh `ocs_admin`), lalu jalankan SQL secara manual melalui mysql client atau database management tool, berurutan:
+
+1. `0001_create_users.sql`
+2. `0002_create_sessions_and_cache.sql`
+3. `0003_create_desktop_releases.sql`
+4. `0004_create_queue_tables.sql` (opsional, jika menggunakan database queue)
+
+Gunakan `php artisan ocs:db:check` untuk memeriksa koneksi, tabel, dan kolom yang diperlukan. Docker dan launcher lokal hanya melakukan pemeriksaan ini, tanpa menjalankan DDL. SQL baseline memakai CREATE TABLE IF NOT EXISTS; skema database yang sudah ada dan berbeda perlu dibandingkan terlebih dahulu dan diperbaiki melalui ALTER script baru. Jangan mengubah file SQL yang sudah diterapkan; gunakan nomor urut baru untuk perubahan berikutnya. Cadangkan database sebelum menerapkan perubahan struktur. Simpan catatan script yang sudah diterapkan; belum ada SQL runner atau tracking otomatis.
+
+Database SQLite lokal dari demo lama tidak dihapus atau dipindahkan secara otomatis. Jika ingin mempertahankan rilis demo lama, lakukan import ulang installer/signature ke MySQL Central atau transfer metadata yang sudah diverifikasi secara terpisah.
+
 ## Konfigurasi server deployment
 
 Gunakan konfigurasi database server yang valid pada .env, lalu:
@@ -75,10 +88,10 @@ APP_URL=https://DOMAIN-CENTRAL
 OCS_TAURI_PUBLIC_KEY=<isi public key Tauri yang sesuai>
 ~~~
 
-Aktifkan ekstensi PHP sodium dan driver database yang dipilih. Jalankan migrasi dan buat akun admin melalui terminal server:
+Aktifkan ekstensi PHP sodium dan pdo_mysql. Siapkan database MySQL, terapkan SQL scripts di bawah, lalu buat akun admin melalui terminal server:
 
 ~~~powershell
-php artisan migrate --force
+php artisan ocs:db:check
 php artisan ocs:admin email@domain
 ~~~
 
@@ -96,6 +109,6 @@ Pada instalasi PHP lokal yang belum mengaktifkan ekstensi:
 php -d extension=sodium -d extension=pdo_sqlite -d extension=sqlite3 vendor/bin/pest tests/Feature/DesktopReleaseTest.php tests/Feature/ExampleTest.php tests/Unit/TauriSignatureTest.php --compact
 ~~~
 
-Tests memakai database in-memory dan storage palsu. Verifier diuji terhadap format Minisign Tauri **ED** (BLAKE2b512 + Ed25519), termasuk global signature, key ID, versi, perubahan payload, dan signature salah. Format legacy Ed ditolak; gunakan build/sign Tauri CLI saat ini.
+Tests memakai SQLite in-memory dan storage palsu hanya untuk pengujian. Migration PHP lama dipertahankan sebagai fixture untuk test; tidak digunakan saat runtime atau deployment Central. Verifier diuji terhadap format Minisign Tauri **ED** (BLAKE2b512 + Ed25519), termasuk global signature, key ID, versi, perubahan payload, dan signature salah. Format legacy Ed ditolak; gunakan build/sign Tauri CLI saat ini.
 
 Source code dapat dimasukkan ke Git. File .env, database lokal, installer pada storage, dan dependency vendor/node_modules tidak disertakan.

@@ -3,7 +3,7 @@ set -eu
 
 cd /var/www/html
 
-# Allow container console commands without starting or migrating the web server.
+# Console commands do not start the web server.
 if [ "$#" -gt 0 ] && [ "$1" != "apache2-foreground" ]; then
     exec "$@"
 fi
@@ -21,9 +21,21 @@ case "${APP_URL:-}" in
         ;;
 esac
 
-# The account-free workflow belongs to the Windows loopback test server only.
 export OCS_LOCAL_GUEST_ACCESS=false
 export APP_DEBUG=false
+
+case "$DB_CONNECTION" in
+    mysql|mariadb) ;;
+    *)
+        echo "OCS Central: DB_CONNECTION must be mysql or mariadb." >&2
+        exit 1
+        ;;
+esac
+
+if [ -z "${DB_HOST:-}" ] || [ -z "${DB_DATABASE:-}" ] || [ -z "${DB_USERNAME:-}" ]; then
+    echo "OCS Central: configure DB_HOST, DB_DATABASE and DB_USERNAME." >&2
+    exit 1
+fi
 
 for dir in \
     storage \
@@ -43,53 +55,14 @@ do
 done
 chown -R www-data:www-data bootstrap/cache
 
-case "$DB_CONNECTION" in
-    sqlite)
-        export DB_DATABASE="${DB_DATABASE:-/var/www/html/storage/app/ocs-central.sqlite}"
-        case "$DB_DATABASE" in
-            /*) ;;
-            *)
-                echo "OCS Central: DB_DATABASE must be an absolute path for SQLite." >&2
-                exit 1
-                ;;
-        esac
-        install -d -m 0775 -o www-data -g www-data "$(dirname "$DB_DATABASE")"
-        if [ ! -e "$DB_DATABASE" ]; then
-            runuser -u www-data -- touch "$DB_DATABASE"
-        fi
-        chown www-data:www-data "$DB_DATABASE"
-        ;;
-    mysql|mariadb)
-        if [ -z "${DB_HOST:-}" ] || [ -z "${DB_DATABASE:-}" ] || [ -z "${DB_USERNAME:-}" ]; then
-            echo "OCS Central: configure DB_HOST, DB_DATABASE and DB_USERNAME for MariaDB/MySQL." >&2
-            exit 1
-        fi
-        ;;
-    *)
-        echo "OCS Central: supported DB_CONNECTION values are sqlite, mysql, mariadb." >&2
-        exit 1
-        ;;
-esac
-
 if [ -z "${OCS_TAURI_PUBLIC_KEY:-}" ]; then
     echo "OCS Central: OCS_TAURI_PUBLIC_KEY is missing; release uploads are disabled until configured." >&2
 fi
 
-# Build runtime caches only after Dokploy supplies the actual environment.
 runuser -u www-data -- php artisan config:clear --no-interaction
 runuser -u www-data -- php artisan config:cache --no-interaction
 
-case "$OCS_RUN_MIGRATIONS" in
-    true|1)
-        runuser -u www-data -- php artisan migrate --force --no-interaction
-        ;;
-    false|0)
-        echo "OCS Central: automatic migrations skipped."
-        ;;
-    *)
-        echo "OCS Central: OCS_RUN_MIGRATIONS must be true or false." >&2
-        exit 1
-        ;;
-esac
+# SQL scripts are applied explicitly by the database administrator, never on boot.
+runuser -u www-data -- php artisan ocs:db:check --no-interaction
 
 exec docker-php-entrypoint "$@"

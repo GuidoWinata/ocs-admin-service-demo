@@ -34,3 +34,5 @@ tests/
 .cursor/
 .idea/
 .vscode/
+# PHP migrations are legacy fixtures for tests, not a deployment input.
+database/migrations/

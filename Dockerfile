@@ -4,7 +4,7 @@ FROM php:8.4-apache-bookworm AS php-base
 RUN set -eux; \
     docker-php-ext-install -j "$(nproc)" pdo_mysql; \
     a2enmod rewrite headers; \
-    php -r 'foreach (["sodium", "pdo_mysql", "pdo_sqlite", "mbstring", "curl", "dom", "fileinfo", "openssl", "Zend OPcache"] as $ext) { if (!extension_loaded($ext)) { fwrite(STDERR, "Missing PHP extension: ".$ext.PHP_EOL); exit(1); } }'; \
+    php -r 'foreach (["sodium", "pdo_mysql", "mbstring", "curl", "dom", "fileinfo", "openssl", "Zend OPcache"] as $ext) { if (!extension_loaded($ext)) { fwrite(STDERR, "Missing PHP extension: ".$ext.PHP_EOL); exit(1); } }'; \
     command -v runuser; \
     command -v curl
 
@@ -22,7 +22,7 @@ COPY app/ app/
 COPY bootstrap/ bootstrap/
 COPY config/ config/
 COPY database/factories/ database/factories/
-COPY database/migrations/ database/migrations/
+COPY database/sql-scripts/ database/sql-scripts/
 COPY database/seeders/ database/seeders/
 COPY public/ public/
 COPY resources/ resources/
@@ -34,6 +34,11 @@ COPY artisan ./
 RUN set -eux; \
     mkdir -p bootstrap/cache storage/app/private storage/app/public \
         storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs; \
+    test -s database/sql-scripts/0001_create_users.sql; \
+    test -s database/sql-scripts/0002_create_sessions_and_cache.sql; \
+    test -s database/sql-scripts/0003_create_desktop_releases.sql; \
+    test -s database/sql-scripts/0004_create_queue_tables.sql; \
+    test ! -d database/migrations; \
     composer dump-autoload --no-dev --classmap-authoritative --no-interaction --no-scripts; \
     composer check-platform-reqs --no-dev; \
     php artisan package:discover --ansi --no-interaction
@@ -43,13 +48,12 @@ ENV APP_ENV=production \
     APP_DEBUG=false \
     LOG_CHANNEL=stderr \
     LOG_LEVEL=info \
-    DB_CONNECTION=sqlite \
-    SESSION_DRIVER=file \
+    DB_CONNECTION=mysql \
+    SESSION_DRIVER=database \
     SESSION_SECURE_COOKIE=true \
-    CACHE_STORE=file \
+    CACHE_STORE=database \
     QUEUE_CONNECTION=sync \
     OCS_LOCAL_GUEST_ACCESS=false \
-    OCS_RUN_MIGRATIONS=true \
     OCS_RELEASE_STORAGE_PATH=/var/www/html/storage/app/desktop-releases
 
 COPY --from=build /var/www/html/ /var/www/html/
