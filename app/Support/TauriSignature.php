@@ -14,6 +14,44 @@ class TauriSignature
      */
     public function verify(string $installerPath, string $signature, string $publicKey, string $expectedVersion): void
     {
+        [$detachedSignature, $verificationKey] = $this->verifyMetadata($signature, $publicKey, $expectedVersion);
+
+        if (! is_file($installerPath) || ! is_readable($installerPath)) {
+            throw new InvalidArgumentException('File installer tidak tersedia atau tidak dapat dibaca.');
+        }
+
+        $stream = @fopen($installerPath, 'rb');
+
+        if ($stream === false) {
+            throw new RuntimeException('File installer gagal dibuka untuk verifikasi.');
+        }
+
+        try {
+            $hashState = sodium_crypto_generichash_init('', 64);
+
+            while (! feof($stream)) {
+                $chunk = fread($stream, 1024 * 1024);
+
+                if ($chunk === false) {
+                    throw new RuntimeException('File installer gagal dibaca selama verifikasi.');
+                }
+
+                sodium_crypto_generichash_update($hashState, $chunk);
+            }
+
+            $digest = sodium_crypto_generichash_final($hashState, 64);
+        } finally {
+            fclose($stream);
+        }
+
+        if (! sodium_crypto_sign_verify_detached($detachedSignature, $digest, $verificationKey)) {
+            throw new InvalidArgumentException('Signature installer tidak valid. Pastikan file .exe dan .sig berasal dari build yang sama.');
+        }
+    }
+
+    /** @return array{0: string, 1: string} */
+    public function verifyMetadata(string $signature, string $publicKey, string $expectedVersion): array
+    {
         if (! extension_loaded('sodium')) {
             throw new RuntimeException('Ekstensi PHP sodium wajib aktif untuk memverifikasi rilis.');
         }
@@ -62,37 +100,7 @@ class TauriSignature
             throw new InvalidArgumentException('Versi rilis harus sama dengan versi yang ditandatangani di file .sig.');
         }
 
-        if (! is_file($installerPath) || ! is_readable($installerPath)) {
-            throw new InvalidArgumentException('File installer tidak tersedia atau tidak dapat dibaca.');
-        }
-
-        $stream = @fopen($installerPath, 'rb');
-
-        if ($stream === false) {
-            throw new RuntimeException('File installer gagal dibuka untuk verifikasi.');
-        }
-
-        try {
-            $hashState = sodium_crypto_generichash_init('', 64);
-
-            while (! feof($stream)) {
-                $chunk = fread($stream, 1024 * 1024);
-
-                if ($chunk === false) {
-                    throw new RuntimeException('File installer gagal dibaca selama verifikasi.');
-                }
-
-                sodium_crypto_generichash_update($hashState, $chunk);
-            }
-
-            $digest = sodium_crypto_generichash_final($hashState, 64);
-        } finally {
-            fclose($stream);
-        }
-
-        if (! sodium_crypto_sign_verify_detached($detachedSignature, $digest, $verificationKey)) {
-            throw new InvalidArgumentException('Signature installer tidak valid. Pastikan file .exe dan .sig berasal dari build yang sama.');
-        }
+        return [$detachedSignature, $verificationKey];
     }
 
     /**

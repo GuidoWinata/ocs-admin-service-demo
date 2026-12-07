@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>@yield('title', 'Rilis OCS') · OCS Central</title>
     <link rel="stylesheet" href="{{ asset('release-admin.css') }}">
-    <script src="{{ asset('release-admin.js') }}" defer></script>
+    <script src="{{ asset('release-admin.js').'?v=2' }}" defer></script>
 </head>
 <body>
 <header class="topbar">

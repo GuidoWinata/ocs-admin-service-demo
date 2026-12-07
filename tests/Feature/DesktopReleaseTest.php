@@ -3,6 +3,7 @@
 use App\Models\DesktopRelease;
 use App\Models\User;
 use App\Services\DesktopReleaseStore;
+use App\Services\ResumableReleaseUpload;
 use App\Support\ReleaseUrl;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
@@ -552,4 +553,139 @@ test('requires authentication again when deployed demo mode is disabled', functi
     config(['ocs.demo_mode' => false]);
     $this->get('https://central.example.test/releases')->assertRedirect(route('login'));
     $this->get('https://central.example.test/login')->assertOk();
+});
+
+test('resumable upload preserves exact bytes across multiple requests, retries and a lost completion response', function (): void {
+    $admin = releaseAdminForTest();
+    $this->actingAs($admin);
+    $payload = 'MZ'.str_repeat("\0", 58).pack('V', 64)."PE\0\0".str_repeat('x', 2 * 1048576 + 23);
+    $data = centralUploadForTest($this, '1.0.4', $payload);
+    $metadata = fn (): array => [
+        'version' => '1.0.4', 'size' => strlen($payload), 'notes' => $data['notes'],
+        'signature' => $data['signature'],
+    ];
+    $start = $this->postJson('/releases/uploads', $metadata())->assertOk()
+        ->assertJsonPath('offset', 0)->assertJsonPath('chunk_size', 1048576);
+    $id = $start->json('upload_id');
+    $base = '/releases/uploads/'.$id;
+    $send = function (int $offset, int $length) use ($payload, $base) {
+        return $this->postJson($base.'/chunk', [
+            'offset' => $offset,
+            'chunk' => UploadedFile::fake()->createWithContent('chunk.bin', substr($payload, $offset, $length)),
+        ]);
+    };
+
+    $send(1048576, 65536)->assertOk()->assertJsonPath('offset', 0);
+    $send(0, 1048576)->assertOk()->assertJsonPath('offset', 1048576);
+    $send(0, 1048576)->assertOk()->assertJsonPath('offset', 1048576);
+    $this->postJson('/releases/uploads', $metadata())->assertOk()
+        ->assertJsonPath('upload_id', $id)->assertJsonPath('offset', 1048576);
+    $this->postJson($base.'/complete')->assertStatus(409);
+    $send(1048576, 1048576)->assertOk()->assertJsonPath('offset', 2097152);
+    $send(2097152, 1048576)->assertOk()->assertJsonPath('offset', strlen($payload));
+
+    expect(DesktopRelease::count())->toBe(0);
+    $this->postJson($base.'/complete')->assertOk()->assertJsonPath('completed', true);
+    $release = DesktopRelease::sole();
+    expect($release->status)->toBe('draft')
+        ->and($release->size)->toBe(strlen($payload))
+        ->and($release->uploaded_by)->toBe($admin->id)
+        ->and($release->sha256)->toBe(hash('sha256', $payload));
+    expect(Storage::disk('ocs_releases')->get($release->directory.'/setup.exe'))->toBe($payload);
+    Storage::disk('ocs_releases')->assertMissing('uploads/'.$id.'/setup.part');
+    $this->postJson('/releases/uploads', $metadata())->assertOk()->assertJsonPath('completed', true);
+    expect(DesktopRelease::count())->toBe(1);
+    $this->get('/api/v1/desktop/windows/x86_64/1.0.3')->assertNoContent();
+    $this->post(route('releases.publish', $release))->assertSessionHasNoErrors();
+    $this->get('/api/v1/desktop/windows/x86_64/1.0.3')->assertOk()->assertJsonPath('version', '1.0.4');
+});
+
+test('resumable upload rejects invalid signature metadata, invalid sizes, and tampered complete payloads', function (): void {
+    $this->actingAs(releaseAdminForTest());
+    $data = centralUploadForTest($this);
+    $payload = file_get_contents($data['installer']->getRealPath());
+    $metadata = [
+        'version' => $data['version'], 'size' => strlen($payload),
+        'signature' => $data['signature'],
+    ];
+    $this->postJson('/releases/uploads', [...$metadata, 'version' => '1.0.8'])->assertUnprocessable()->assertJsonValidationErrors('signature');
+    $this->postJson('/releases/uploads', [...$metadata, 'size' => 1073741825])->assertUnprocessable()->assertJsonValidationErrors('size');
+    $this->postJson('/releases/uploads', [...$metadata, 'signature' => UploadedFile::fake()->createWithContent('bad.sig', 'invalid')])
+        ->assertUnprocessable()->assertJsonValidationErrors('signature');
+    $id = $this->postJson('/releases/uploads', $metadata)->assertOk()->json('upload_id');
+    $base = '/releases/uploads/'.$id;
+    $this->postJson($base.'/chunk', [
+        'offset' => 0, 'chunk' => UploadedFile::fake()->createWithContent('chunk.bin', $payload.'extra'),
+    ])->assertUnprocessable()->assertJsonValidationErrors('chunk');
+    $this->postJson($base.'/chunk', [
+        'offset' => 0, 'chunk' => UploadedFile::fake()->createWithContent('chunk.bin', str_repeat('x', 1048577)),
+    ])->assertUnprocessable()->assertJsonValidationErrors('chunk');
+    $tampered = substr($payload, 0, -1).'X';
+    $this->postJson($base.'/chunk', [
+        'offset' => 0, 'chunk' => UploadedFile::fake()->createWithContent('chunk.bin', $tampered),
+    ])->assertOk()->assertJsonPath('offset', strlen($payload));
+    $this->postJson($base.'/complete')->assertUnprocessable()->assertJsonValidationErrors('signature');
+    expect(DesktopRelease::count())->toBe(0);
+    Storage::disk('ocs_releases')->assertMissing('uploads/'.$id.'/setup.part');
+    $this->postJson('/releases/uploads', $metadata)->assertOk()->assertJsonPath('offset', 0);
+});
+
+test('resumable upload requires release authorization and binds staging to its owner', function (): void {
+    $data = centralUploadForTest($this);
+    $payload = file_get_contents($data['installer']->getRealPath());
+    $metadata = ['version' => $data['version'], 'size' => strlen($payload), 'signature' => $data['signature']];
+    $this->postJson('/releases/uploads', $metadata)->assertUnauthorized();
+    $this->actingAs(User::factory()->create())->postJson('/releases/uploads', $metadata)->assertForbidden();
+    $admin = releaseAdminForTest();
+    $this->actingAs($admin);
+    $id = $this->postJson('/releases/uploads', $metadata)->assertOk()->json('upload_id');
+    $base = '/releases/uploads/'.$id;
+    $other = releaseAdminForTest();
+    $this->actingAs($other);
+    $this->postJson($base.'/chunk', [
+        'offset' => 0, 'chunk' => UploadedFile::fake()->createWithContent('chunk.bin', $payload),
+    ])->assertNotFound();
+    $this->postJson($base.'/complete')->assertNotFound();
+    $this->postJson($base.'/cancel')->assertNotFound();
+    $this->actingAs($admin)->postJson($base.'/cancel')->assertNoContent();
+    $this->postJson($base.'/complete')->assertNotFound();
+    expect(DesktopRelease::count())->toBe(0);
+});
+
+test('resumable upload supports deployed guest demo mode while keeping CSRF protection', function (): void {
+    $this->app->instance('env', 'production');
+    config(['ocs.demo_mode' => true]);
+    $data = centralUploadForTest($this);
+    $payload = file_get_contents($data['installer']->getRealPath());
+    $metadata = ['version' => $data['version'], 'size' => strlen($payload), 'signature' => $data['signature']];
+    $this->postJson('/releases/uploads', $metadata)->assertStatus(419);
+    $this->withCredentials()->withCookie(config('session.cookie'), str_repeat('s', 40));
+    $token = 'demo-upload-csrf';
+    $this->withSession(['_token' => $token]);
+    $id = $this->postJson('/releases/uploads', [...$metadata, '_token' => $token])->assertOk()->json('upload_id');
+    $base = '/releases/uploads/'.$id;
+    $chunk = fn (): array => ['offset' => 0, 'chunk' => UploadedFile::fake()->createWithContent('chunk.bin', $payload)];
+    $this->postJson($base.'/chunk', $chunk())->assertStatus(419);
+    $this->postJson($base.'/chunk', [...$chunk(), '_token' => $token])->assertOk();
+    $this->postJson($base.'/complete')->assertStatus(419);
+    $this->postJson($base.'/complete', ['_token' => $token])->assertOk()->assertJsonPath('completed', true);
+    expect(DesktopRelease::sole()->uploaded_by)->toBeNull()->and(User::count())->toBe(0);
+});
+
+test('resumable upload prunes expired staging without touching release files', function (): void {
+    $this->actingAs(releaseAdminForTest());
+    $data = centralUploadForTest($this, '1.0.4');
+    $payload = file_get_contents($data['installer']->getRealPath());
+    $metadata = ['version' => '1.0.4', 'size' => strlen($payload), 'signature' => $data['signature']];
+    $id = $this->postJson('/releases/uploads', $metadata)->assertOk()->json('upload_id');
+    $disk = Storage::disk('ocs_releases');
+    $path = 'uploads/'.$id.'/metadata.json';
+    $meta = json_decode($disk->get($path), true, 512, JSON_THROW_ON_ERROR);
+    $meta['touched_at'] = time() - 90000;
+    $disk->put($path, json_encode($meta, JSON_THROW_ON_ERROR));
+    $release = centralStoreForTest($this);
+    expect(app(ResumableReleaseUpload::class)->prune())->toBe(1);
+    $disk->assertMissing($path);
+    $disk->assertExists($release->directory.'/setup.exe');
+    expect(DesktopRelease::count())->toBe(1);
 });
