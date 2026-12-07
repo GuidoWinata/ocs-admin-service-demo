@@ -689,3 +689,16 @@ test('resumable upload prunes expired staging without touching release files', f
     $disk->assertExists($release->directory.'/setup.exe');
     expect(DesktopRelease::count())->toBe(1);
 });
+
+test('renders both named endpoints on the release upload form in deployed demo mode', function (): void {
+    $this->app->instance('env', 'production');
+    config(['ocs.demo_mode' => true]);
+    $response = $this->get('https://central.example.test/releases')->assertOk();
+    $document = new DOMDocument;
+    $document->loadHTML($response->getContent(), LIBXML_NOERROR | LIBXML_NOWARNING);
+    $form = $document->getElementById('release-upload');
+    expect($form)->not->toBeNull()
+        ->and($form->getAttribute('data-upload-url'))->toBe('https://central.example.test/releases/uploads')
+        ->and($form->getAttribute('data-success-url'))->toBe('https://central.example.test/releases');
+    $response->assertSee('release-admin.js?v=3', false);
+});

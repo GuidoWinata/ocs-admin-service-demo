@@ -8,7 +8,7 @@
     <section class="card upload-card">
         <h2>Upload build baru</h2>
         <p class="muted">Gunakan pasangan installer dan signature dari satu hasil build.</p>
-        <form id="release-upload" action="{{ route('releases.store') }}" method="post" enctype="multipart/form-data" class="stack" +'releases.index'+) }}"'releases.index') }}">
+        <form id="release-upload" action="{{ route('releases.store') }}" method="post" enctype="multipart/form-data" class="stack" data-success-url="{{ route('releases.index') }}" data-upload-url="{{ route('releases.uploads.start') }}">
             @csrf
             <label>Versi aplikasi<input name="version" value="{{ old('version') }}" placeholder="1.0.3" required pattern="(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})" maxlength="32"><small>Harus sama dengan versi yang ditandatangani saat build.</small></label>
             <label>Installer (.exe)<input type="file" name="installer" accept=".exe" required><small>Maksimum 1 GiB. Dikirim bertahap; pilih file yang sama untuk melanjutkan upload.</small></label>

@@ -6,7 +6,7 @@ import test from "node:test";
 const source = readFileSync(new URL("../public/release-admin.js", import.meta.url), "utf8");
 const id = "f93ea55a-87b1-4b58-9d31-d4f6fc426097";
 
-function browser({ initialOffset = 0, dropChunkResponse = false, dropCompleteResponse = false } = {}) {
+function browser({ initialOffset = 0, dropChunkResponse = false, dropCompleteResponse = false, missingUploadUrl = false } = {}) {
   const bytes = new Uint8Array(2 * 1048576 + 37);
   const installer = new Blob([bytes]);
   const signature = new Blob(["test signature"]);
@@ -20,7 +20,7 @@ function browser({ initialOffset = 0, dropChunkResponse = false, dropCompleteRes
   const elements = Object.fromEntries(["upload-errors", "upload-status", "upload-label", "upload-progress", "upload-cancel"]
     .map(name => [name, element()]));
   class HTMLFormElement {
-    dataset = { uploadUrl: "/releases/uploads", successUrl: "/releases" };
+    dataset = { uploadUrl: missingUploadUrl ? undefined : "/releases/uploads", successUrl: "/releases" };
     elements = { namedItem: name => controls[name] };
     addEventListener(name, callback) { this[name] = callback; }
     reportValidity() { return true; }
@@ -119,4 +119,12 @@ test("reselection resumes from confirmed bytes and completion retry does not cre
   assert.equal(app.offset, app.installer.size);
   assert.equal(app.redirected, "/releases");
   assert.equal(app.elements["upload-errors"].hidden, true);
+});
+
+test("missing upload URL fails locally without sending a request to undefined", async () => {
+  const app = browser({ missingUploadUrl: true });
+  await app.submit();
+  assert.equal(app.requests.length, 0);
+  assert.equal(app.elements["upload-errors"].hidden, false);
+  assert.match(app.elements["upload-errors"].textContent, /Konfigurasi URL upload/);
 });

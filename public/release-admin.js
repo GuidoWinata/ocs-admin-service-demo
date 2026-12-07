@@ -26,6 +26,7 @@ if (upload instanceof HTMLFormElement) {
   const cancel = document.getElementById("upload-cancel");
   const token = () => upload.elements.namedItem("_token").value;
   const endpoint = upload.dataset.uploadUrl;
+  const successUrl = upload.dataset.successUrl;
   const form = (values) => {
     const body = new FormData();
     body.append("_token", token());
@@ -96,6 +97,10 @@ if (upload instanceof HTMLFormElement) {
   upload.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (busy || !upload.reportValidity()) return;
+    if (!endpoint || !successUrl) {
+      fail("Konfigurasi URL upload tidak lengkap. Muat ulang halaman (Ctrl+F5) atau hubungi pengelola server.");
+      return;
+    }
     const installer = upload.elements.namedItem("installer").files[0];
     const signature = upload.elements.namedItem("signature").files[0];
     if (!installer || !signature) return;
@@ -117,7 +122,7 @@ if (upload instanceof HTMLFormElement) {
     try {
       const start = () => retry(() => request(endpoint, form(metadata)));
       let state = await start();
-      if (state.completed) { window.location.assign(upload.dataset.successUrl); return; }
+      if (state.completed) { window.location.assign(successUrl); return; }
       activeUpload = state.upload_id;
       if (typeof activeUpload !== "string" || !/^[0-9a-f-]{36}$/i.test(activeUpload)) throw new Error("ID upload tidak valid.");
       let offset = validateOffset(state, installer.size);
@@ -148,7 +153,7 @@ if (upload instanceof HTMLFormElement) {
       }
       if (!result.completed) throw new Error("Verifikasi belum selesai. Klik upload lagi untuk melanjutkan.");
       activeUpload = null;
-      window.location.assign(upload.dataset.successUrl);
+      window.location.assign(successUrl);
     } catch (error) {
       fail(error.message + " Klik Upload sebagai draft lagi untuk melanjutkan dengan file yang sama.");
       label.textContent = error.status === 422 ? "Upload ditolak. Periksa pesan validasi." : "Upload belum selesai. Pilih file yang sama untuk mencoba melanjutkan.";
